@@ -1,0 +1,70 @@
+#!/bin/sh
+# end-session - log out: end the whole session, not just one window.
+# (Taken unchanged from app-object-detection-novnc-pcmanfm, bin/end-session.)
+#
+# Closing the browser tab only detaches: Xvnc runs -AlwaysShared, so reopening
+# the URL puts you back in the same desktop with the windows where you left
+# them. That is deliberate -- a dropped link should not lose your work -- which
+# is why ending the session has to be something you ask for.
+#
+# What it does: asks the session leader (the process whose clean exit is a
+# log-out) to quit. The supervisor (entrypoint.sh, web/supervise.sh) sees it go
+# and stops everything else -- the gate, the applications, the X server -- and
+# the session ends with status 0, as a log-out should. Under Docker the
+# container then stops; under Apptainer `apptainer run` returns.
+#
+#   end-session          ask first if there is a display, then end it
+#   end-session --force  no question
+set -eu
+
+_dir="${OSP_APP_SOCK_DIR:-}"
+_pidfile="$_dir/leader.pid"
+
+_force=0
+case "${1:-}" in
+    -f|--force) _force=1 ;;
+    -h|--help)
+        echo "Usage: end-session [--force]"
+        echo "Ends this desktop session and stops the container."
+        exit 0 ;;
+    "") ;;
+    *)  echo "end-session: unknown option '$1'" >&2; exit 2 ;;
+esac
+
+if [ -z "$_dir" ] || [ ! -r "$_pidfile" ]; then
+    echo "end-session: no session leader recorded (OSP_APP_SOCK_DIR/leader.pid)." >&2
+    echo "end-session: this shell was not started by /app/entrypoint.sh, so" >&2
+    echo "end-session: there is no session for it to end." >&2
+    exit 1
+fi
+
+_pid="$(cat "$_pidfile")"
+case "$_pid" in
+    ''|*[!0-9]*) echo "end-session: '$_pidfile' does not contain a pid" >&2; exit 1 ;;
+esac
+if ! kill -0 "$_pid" 2>/dev/null; then
+    echo "end-session: session leader $_pid is not running; nothing to do." >&2
+    exit 1
+fi
+_comm="$(cat "/proc/$_pid/comm" 2>/dev/null || true)"
+
+# Ending the session throws away every unsaved window, so ask -- but only when
+# there is a display to ask on. From a headless `docker exec` there is nobody
+# to answer and the caller typed the command deliberately.
+if [ "$_force" -eq 0 ] && [ -n "${DISPLAY:-}" ]; then
+    _prompt="End this session?
+
+Every window closes and the container stops. Files you have
+already saved in your working directory are kept."
+    if command -v zenity >/dev/null 2>&1; then
+        zenity --question --title="End session" --no-wrap \
+               --ok-label="End session" --cancel-label="Stay" \
+               --text="$_prompt" || exit 0
+    elif command -v xmessage >/dev/null 2>&1; then
+        xmessage -center -buttons "End session:0,Stay:1" "$_prompt" || exit 0
+    fi
+fi
+
+# The leader is fluxbox, which exits 0 on TERM: a normal log-out.
+echo "end-session: logging out (session leader $_comm, pid $_pid)"
+kill -TERM "$_pid"

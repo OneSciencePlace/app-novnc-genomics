@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Firefox: NCBI BLAST
+GenericName=Web Browser
+Comment=NCBI's web BLAST; in sessions with a persistent home only
+Exec=ncbi-blast-web
+Icon=firefox-esr
+Terminal=false
+Categories=Network;WebBrowser;
+StartupNotify=true

@@ -1,0 +1,22 @@
+# Installed to /usr/share/applications/mimeapps.list: the system's defaults
+# for which program opens which file type, so they hold under any $HOME and
+# in a persistent home. A user who changes one through "Open With" gets their
+# own ~/.config/mimeapps.list, which wins. Entries name our launchers
+# (osp-*.desktop), which no package update renames.
+#
+# FASTA, BED, TSV and the like are text: a type shared-mime-info does not know
+# falls back to text/plain when its content is text, and opens in the editor.
+
+[Default Applications]
+inode/directory=osp-files.desktop
+
+text/plain=osp-text-editor.desktop
+application/json=osp-text-editor.desktop
+text/markdown=osp-text-editor.desktop
+text/csv=osp-text-editor.desktop
+text/tab-separated-values=osp-text-editor.desktop
+text/x-python=osp-text-editor.desktop
+text/x-shellscript=osp-text-editor.desktop
+text/x-log=osp-text-editor.desktop
+text/x-gff3=osp-text-editor.desktop
+application/x-yaml=osp-text-editor.desktop

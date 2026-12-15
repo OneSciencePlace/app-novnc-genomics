@@ -1,0 +1,19 @@
+#!/bin/sh
+# IGV, started the way IGV's own igv.sh starts it, with these differences:
+#   - the heap ceiling is $IGV_MEMORY (default 2g) rather than a fixed 8g;
+#   - the preference overrides in /etc/xdg/igv turn the command port off;
+#   - no per-process performance file in /tmp (-XX:-UsePerfData);
+#   - the genome is $IGV_GENOME, when it is set.
+# `exec`, so IGV is this process: it stays in the foreground, and the kernel
+# reports it as `java`. Arguments are passed on (a file, or -g <genome>).
+if [ -n "${IGV_GENOME:-}" ]; then
+    set -- -g "$IGV_GENOME" "$@"
+fi
+exec java --module-path=/opt/igv/lib "-Xmx${IGV_MEMORY:-2g}" \
+    @/opt/igv/igv.args \
+    -Dsamjdk.snappy.disable=true \
+    -Djava.net.preferIPv4Stack=true \
+    -Djava.net.useSystemProxies=true \
+    -XX:-UsePerfData \
+    --module=org.igv/org.broad.igv.ui.Main \
+    -o /etc/xdg/igv/prefs.properties "$@"

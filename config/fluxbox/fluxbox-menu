@@ -1,0 +1,20 @@
+# fluxbox's menu, shipped by the image; ~/.fluxbox/menu includes it. PCManFM
+# draws the desktop and owns clicks on it (its own menu and the icons), so
+# this menu is a fallback: a click on the background reaches it only if
+# PCManFM's desktop is not running, and a right click on a window's title bar
+# shows the window's own menu.
+[begin] (genomics desktop)
+   [exec] (Files) {pcmanfm}
+   [exec] (Terminal) {xfce4-terminal --disable-server}
+   [exec] (IGV) {igv}
+   [exec] (Firefox: NCBI BLAST) {ncbi-blast-web}
+   [exec] (Text editor) {mousepad --disable-server}
+   [separator]
+   [exec] (Log out) {end-session}
+   [separator]
+   [submenu] (Window manager)
+      [config] (Configure)
+      [workspaces] (Workspaces)
+      [reconfig] (Reconfigure)
+   [end]
+[end]

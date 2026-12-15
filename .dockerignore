@@ -1,0 +1,13 @@
+.git
+.github
+.gitignore
+README.md
+# Documentation only: never part of the image.
+docs/
+*.sif
+out/
+results/
+__pycache__/
+node_modules/
+# Local notes for Claude sessions, never committed (listed in .git/info/exclude).
+CLAUDE.md

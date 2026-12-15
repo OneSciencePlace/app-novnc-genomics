@@ -1,0 +1,35 @@
+{
+  "policies": {
+    "Homepage": {
+      "URL": "https://blast.ncbi.nlm.nih.gov/Blast.cgi",
+      "StartPage": "homepage"
+    },
+    "DisableAppUpdate": true,
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisableProfileImport": true,
+    "DontCheckDefaultBrowser": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "PromptForDownloadLocation": true,
+    "EncryptedMediaExtensions": {
+      "Enabled": false,
+      "Locked": true
+    },
+    "Preferences": {
+      "media.gmp-gmpopenh264.enabled": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "media.gmp-gmpopenh264.autoupdate": {
+        "Value": false,
+        "Status": "locked"
+      },
+      "media.gmp-manager.updateEnabled": {
+        "Value": false,
+        "Status": "locked"
+      }
+    },
+    "SkipTermsOfUse": true
+  }
+}

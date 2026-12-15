@@ -1,0 +1,9 @@
+#!/bin/sh
+# Not bubblewrap: a stand-in installed over /usr/bin/bwrap (Dockerfile says
+# why). Its only caller is glycin, the image loader GTK uses, which first runs
+# bwrap once to test whether its sandbox can work here. This answers the way
+# bwrap itself answers where it cannot make a user namespace (Docker's case),
+# a message glycin knows; glycin then runs its loaders without the sandbox,
+# which works under Docker and Apptainer alike.
+echo "bwrap: setting up uid map: Permission denied" >&2
+exit 1

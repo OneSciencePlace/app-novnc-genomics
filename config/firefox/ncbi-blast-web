@@ -1,0 +1,71 @@
+#!/bin/sh
+# Firefox on NCBI's web BLAST, only in a session with a persistent home.
+#
+# Why: Firefox keeps a profile of about 50 MB in the home (most of it its own
+# security data: remote settings and certificate revocation lists). Under
+# OSP's run profile without a persistent home, the home is a small in-memory
+# folder (about 64 MB) that the session's own sockets share; a profile there
+# could fill it and break the session. The profile cannot go in $TMPDIR (the
+# job directory) instead: it holds cookies, and secrets never go there.
+#
+#   ncbi-blast-web           start Firefox, or say why not
+#   ncbi-blast-web --check   exit 0 if Firefox may start here, 1 if not
+URL=https://blast.ncbi.nlm.nih.gov/Blast.cgi
+
+# A persistent home: a writable folder, not in /tmp or the session directory,
+# and not on an in-memory file system (the run profile's private home is a
+# tmpfs; a home given with --home <folder> is the folder's own file system).
+home_is_persistent() {
+    h=${HOME:-}
+    [ -n "$h" ] && [ -d "$h" ] && [ -w "$h" ] || return 1
+    case "$h/" in
+        /tmp/* | /var/tmp/*) return 1 ;;
+    esac
+    if [ -n "${OSP_APP_SOCK_DIR:-}" ]; then
+        case "$h/" in
+            "$OSP_APP_SOCK_DIR"/*) return 1 ;;
+        esac
+    fi
+    fstype=$(stat -f -c %T "$h" 2>/dev/null) || return 1
+    case "$fstype" in
+        tmpfs | ramfs) return 1 ;;
+    esac
+    return 0
+}
+
+if [ "${1:-}" = --check ]; then
+    home_is_persistent
+    exit $?
+fi
+
+if ! home_is_persistent; then
+    xmessage -center -buttons OK:0 -default OK \
+"Firefox is available only in sessions with a persistent home.
+
+This session's home ($HOME) is temporary and too small for Firefox's profile.
+
+To BLAST a sequence on NCBI's website, copy it out through noVNC's
+Clipboard panel (the tab at the left edge of the window), or download
+the file through the portal, and paste it into
+$URL
+in your own browser." >/dev/null 2>&1
+    exit 1
+fi
+
+# A profile lock left by an earlier session (a job that ended or was killed
+# while Firefox ran, often on another node) can make Firefox refuse to start
+# ("Firefox is already running"). On a local disk Firefox locks the profile
+# with fcntl, which a dead process does not hold; where fcntl locks do not
+# work (some NFS homes) it falls back to a `lock` symlink naming the host and
+# pid, and one naming another node is never treated as stale. When no
+# Firefox runs in this session (its main process is `firefox-bin`; the
+# session's processes are its own), any lock is stale. Two sessions open at once on the same home would share the
+# profile anyway; that is not supported.
+if ! pgrep -u "$(id -u)" -x firefox-bin >/dev/null 2>&1; then
+    for d in "$HOME"/.config/mozilla/firefox/*/ "$HOME"/.mozilla/firefox/*/; do
+        [ -d "$d" ] || continue
+        rm -f "$d/lock" "$d/.parentlock"
+    done
+fi
+
+exec firefox-esr "$URL"

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=IGV
+GenericName=Genome Viewer
+Comment=The Integrative Genomics Viewer
+Exec=igv
+Icon=applications-science
+Terminal=false
+Categories=Science;Biology;Education;
+StartupNotify=true
