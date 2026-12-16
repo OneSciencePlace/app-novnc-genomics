@@ -1,0 +1,24 @@
+# R packages for this image, one per line. A plain name is a CRAN package; a
+# name after "bioc/" is a Bioconductor package. They are installed into
+# /usr/local/lib/R/site-library, where RStudio (OSP_RSTUDIO=1), the R kernel
+# in JupyterLab (OSP_JUPYTER=1) and R in the terminal all find them.
+#
+# Versions are fixed by the two snapshots in the Dockerfile: CRAN as of
+# R_CRAN_DATE, and Bioconductor release R_BIOC_VERSION (the release that goes
+# with Ubuntu's R). To add a package, add a line. A user who needs one that is
+# not here runs install.packages() in a session: it goes into their own
+# library (README.md, "JupyterLab and RStudio").
+
+# The R kernel for JupyterLab
+IRkernel
+
+# Data handling and plots
+ggplot2
+dplyr
+tidyr
+readr
+
+# Sequences, intervals and annotations
+bioc/Biostrings
+bioc/GenomicRanges
+bioc/rtracklayer

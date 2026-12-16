@@ -1,0 +1,63 @@
+#!/bin/bash
+# osp-venv [name] - a Python environment of your own in this session, for
+# packages this image does not have. Run it in a terminal (the desktop's, or
+# JupyterLab's), or in a notebook as `!osp-venv`:
+#
+#   osp-venv            # makes (or reuses) the environment "mine"
+#   osp-venv geo        # another one, "geo"
+#
+# As app-jupyter's osp-venv: it makes a virtual environment under $TMPDIR
+# (or the working directory when TMPDIR is the container's own /tmp) and,
+# when JupyterLab is running, registers it as a kernel, "Python 3 (<name>)",
+# for this session. In that kernel, `%pip install <package>` installs into the
+# environment; in a terminal, `<dir>/bin/pip install` or, after
+# `source <dir>/bin/activate`, plain `pip install`.
+#
+# The environment sees the image's own packages (Biopython, Snakemake, pandas,
+# ipykernel and the rest, in /opt/venv) through a .pth file; what you install
+# into it comes first. It lasts as long as the folder it is in (with a
+# persistent home, between sessions); the kernel entry, only this session, so
+# run `osp-venv <name>` again in a new session to get the kernel back.
+# Installing needs network access from the compute node.
+set -eu
+
+name=${1:-mine}
+case $name in
+    ''|*[!A-Za-z0-9_-]*) echo "osp-venv: use letters, digits, '-' and '_' in the name" >&2; exit 2 ;;
+esac
+case ${TMPDIR:-} in
+    ''|/tmp|/tmp/) base=$PWD ;;
+    *) base=$TMPDIR ;;
+esac
+dir="$base/osp-venvs/$name"
+
+# The image's packages: the site-packages of /opt/venv.
+image_site=$(/opt/venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+
+if [ -x "$dir/bin/python" ]; then
+    echo "osp-venv: reusing $dir"
+else
+    mkdir -p "$base/osp-venvs"
+    # /usr/bin/python3, the interpreter /opt/venv was made from, so the new
+    # environment matches it.
+    /usr/bin/python3 -m venv "$dir"
+    echo "osp-venv: made $dir"
+fi
+own_site=$("$dir/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+printf '%s\n' "$image_site" > "$own_site/osp-image-packages.pth"
+
+if [ -n "${JUPYTER_DATA_DIR:-}" ]; then
+    "$dir/bin/python" -m ipykernel install --user --name "osp-venv-$name" \
+        --display-name "Python 3 ($name)" > /dev/null
+    cat <<MSG
+osp-venv: kernel "Python 3 ($name)" registered for this session.
+  In JupyterLab: File > New > Notebook, choose "Python 3 ($name)", then
+      %pip install <package>
+MSG
+fi
+cat <<MSG
+  In a terminal:
+      source $dir/bin/activate
+      pip install <package>
+  Installs need network access from the compute node.
+MSG

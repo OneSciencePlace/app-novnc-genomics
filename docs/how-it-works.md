@@ -15,16 +15,22 @@ a Unix socket in the session directory, `$OSP_APP_SOCK_DIR`:
 browser ──▶ $OSP_APP_BIND:$OSP_APP_PORT     the gate (nginx)
                        │
                        ▼
-            $OSP_APP_SOCK_DIR/app.sock      websockify, and noVNC's web pages
+            $OSP_APP_SOCK_DIR/app.sock      the router (nginx), by path:
                        │
-                       ▼
-            $OSP_APP_SOCK_DIR/vnc.sock      Xvnc (the X server), with the desktop on it
+                       ├─ /           ▶ novnc.sock     websockify, and noVNC's web pages
+                       │                    │
+                       │                    ▼
+                       │                vnc.sock       Xvnc (the X server), with the desktop on it
+                       ├─ /jupyter/   ▶ jupyter.sock   JupyterLab   (OSP_JUPYTER=1)
+                       └─ /rstudio/   ▶ rstudio.sock   RStudio Server (OSP_RSTUDIO=1)
 
             $OSP_APP_SOCK_DIR/dbus.sock     the desktop's session bus
 ```
 
 Every interactive OSP app has this shape: the app on a Unix socket, the gate
-in front.
+in front. The gate forwards to one socket, `app.sock`; here a second nginx,
+the router, listens there and sends each request on by its path, so the
+desktop, JupyterLab and RStudio share the session's one link and its sign-in.
 
 ## The session's processes
 
@@ -36,7 +42,10 @@ It stays and watches them through the kit's `web/supervise.sh`:
 | Xvnc | the X server and VNC server, on `vnc.sock` | the session ends (`1`) |
 | fluxbox | the window manager; the session *leader* | logging out ends the session with `0`; dying, with `1` |
 | websockify | serves noVNC and bridges its websocket to `vnc.sock` | the session ends (`1`) |
+| nginx (router) | sends requests from `app.sock` to noVNC, JupyterLab or RStudio, by path | the session ends (`1`) |
 | nginx | the gate | the session ends (`1`) |
+| jupyter-lab | JupyterLab, on `jupyter.sock`; a *helper*, started only when `OSP_JUPYTER=1` | nothing: **File > Shut Down** ends JupyterLab only |
+| osp-rstudio | runs RStudio Server (`rserver`, on `rstudio.sock`) and stops it together with the R sessions (`rsession`) it starts; a *helper*, started only when `OSP_RSTUDIO=1` | nothing: the desktop and JupyterLab carry on |
 | dbus-daemon | the session bus, on `dbus.sock`; a *helper* | nothing: the desktop carries on without it |
 | pcmanfm | the desktop: background, icons, file windows; a *helper* | nothing: fluxbox's menu (a click on the background) takes over |
 | xfce4-terminal | a terminal in the working directory; a *helper* | nothing: closing it is allowed |
@@ -58,7 +67,8 @@ lines on every start, as it fills in a fresh home's defaults).
 
 **Unix sockets behind the gate.** Xvnc listens for VNC on
 `$OSP_APP_SOCK_DIR/vnc.sock` (`-rfbunixpath`, and `-rfbport -1` for no TCP
-port); websockify on `$OSP_APP_SOCK_DIR/app.sock` (`--unix-listen`). Xvnc
+port); websockify on `$OSP_APP_SOCK_DIR/novnc.sock` (`--unix-listen`), and
+the router on `app.sock`. Xvnc
 also runs `-nolisten tcp -nolisten local`, so X programs use the file socket
 `/tmp/.X11-unix/X<n>` and the cookie in `$OSP_APP_SOCK_DIR/Xauthority`.
 
@@ -76,7 +86,7 @@ temporary directory.
 through the gate.
 
 **Readiness.** The gate's `/healthz` needs no token and answers `ok` (200)
-once websockify answers on its socket, 503 before; nothing from the desktop
+once websockify answers through the router, 503 before; nothing from the desktop
 comes back through it. `OSP_APP_HEALTH_PATH=vnc.html` is what the gate asks
 websockify for.
 
@@ -277,6 +287,99 @@ Inside Docker, Firefox cannot create the user namespace its sandbox prefers
 layers. Its profile is about 50 MB in the home folder, most of it Firefox's
 own security data (remote settings and certificate revocation lists).
 
+## JupyterLab and RStudio
+
+**The router.** `config/router/router.conf.template`, rendered at start into
+`$OSP_APP_SOCK_DIR/router/nginx.conf` (only `OSP_APP_SOCK_DIR` and
+`ROUTER_DIR` are replaced). It always has the three routes; when JupyterLab or
+RStudio is off (no `jupyter.on` or `rstudio.on` in the session directory,
+files `entrypoint.sh` makes when it starts them), or not yet listening, its
+path answers 503 with a line saying so. It passes on the gate's forwarded
+headers (`X-Forwarded-Proto: https` among them) and the websocket headers,
+unbuffered, with the gate's 24-hour timeouts. Two adjustments:
+
+- **Host.** The gate passes the host without its port. Behind the Satellite
+  proxy (https on port 443) that is the whole address; on
+  `http://localhost:6080` JupyterLab would see a websocket's `Origin`
+  (`localhost:6080`) differ from `Host` (`localhost`) and refuse it. When
+  the `Origin` names the same host, the router puts its port back into
+  `Host`.
+- **RStudio's redirects** name a scheme and host (`https://<host>/rstudio/…`,
+  from the forwarded headers, without a port); the router makes them
+  relative (`proxy_redirect`), so they work on any address.
+
+**JupyterLab** runs as in
+[app-jupyter](https://github.com/OneSciencePlace/app-jupyter)
+(`docs/how-it-works.md` there): on a Unix socket, its own token off,
+`allow_remote_access`, `trust_xheaders`, kernels on ipc sockets, Jupyter's
+directories (`JUPYTER_CONFIG_DIR`, `JUPYTER_DATA_DIR`, `JUPYTER_RUNTIME_DIR`,
+`IPYTHONDIR`) in the session directory; plus `base_url=/jupyter/` and
+`root_dir` the working directory. Jupyter's directories are exported before
+the desktop starts, so the desktop's terminal sees them too. It is the
+`jupyter-lab` of `/opt/venv`, so its "Python 3" kernel has the image's Python
+packages; the "R" kernel is IRkernel, installed in
+`/usr/local/share/jupyter/kernels/ir`.
+
+**`osp-venv`** (`config/jupyter/osp-venv`) is app-jupyter's command with one
+difference. There `python3` is the system's Python and
+`--system-site-packages` shows the image's packages; here the image's
+packages are in the venv `/opt/venv`, which `--system-site-packages` would
+not show. So the new environment is made from `/usr/bin/python3` (the
+interpreter `/opt/venv` was made from) and gets a file
+`osp-image-packages.pth` naming `/opt/venv`'s `site-packages`: the image's
+packages come after the environment's own, so a package installed there
+takes their place. It registers a kernel only when JupyterLab is on.
+`PYTHONNOUSERSITE=1` is set for the whole session, as in app-jupyter.
+
+**RStudio Server** is Posit's `.deb` for this Ubuntu, checked against its
+sha256; its service files are removed. `entrypoint.sh` runs `rserver` as the
+session's user with:
+
+- `--server-user=$USER --auth-none=1`: no sign-in page; the session is the
+  user's. rserver looks the user up by name, so the uid needs a passwd entry:
+  Apptainer always makes one; under Docker, `--user <uid>:0` lets the kit add
+  it (without one, the log says RStudio was not started);
+- `--auth-minimum-user-id=0`: RStudio otherwise refuses uids below 1000;
+- `--www-socket` on `rstudio.sock` and `--www-root-path=/rstudio`, the path
+  the router strips;
+- `--server-daemonize=0`, so the supervisor watches it;
+- its data directory, pid file, SQLite database configuration and cookie key
+  (new each session) in `$OSP_APP_SOCK_DIR/rstudio`;
+- `--rsession-config-file`, a file there that starts R in the working
+  directory;
+- `--rsession-path=/usr/local/bin/osp-rsession` (`config/r/osp-rsession`).
+  rserver starts each R session with an environment of its own making; this
+  adds the session's `TMPDIR`, `XDG_CACHE_HOME`, `PYTHONNOUSERSITE`, `LANG`
+  (the image's `C.UTF-8`) and `R_LIBS_USER` (from `rsession-env`, beside `rsession.conf`) and then
+  becomes `rsession`.
+
+rserver runs under `/usr/local/bin/osp-rstudio` (`config/r/osp-rstudio`),
+which stays in the foreground for the supervisor. Each R session runs in a
+process group of its own, so stopping rserver's group alone would leave them
+running; on TERM, or when rserver exits, `osp-rstudio` sends TERM to rserver
+and every R session, and KILL two seconds later to what is left
+(`OSP_RSTUDIO_STOP_SECONDS`).
+
+`rsession`, the R session, keeps RStudio's per-user state where RStudio
+always does, `~/.local/share/rstudio` and `~/.config/rstudio`: with a
+persistent home, open files and settings last between sessions.
+
+**R** is Ubuntu's (`r-base-core`, pinned). The packages in `r-packages.txt`
+are built in a stage of their own (`rlib`, with `r-base-dev` and the
+development libraries) and only `/usr/local/lib/R/site-library` is copied
+into the image, which has the runtime libraries they link to; the build warns
+if one is missing. CRAN packages come from Posit Package Manager's snapshot
+of `R_CRAN_DATE` and Bioconductor's from release `R_BIOC_VERSION` (the release
+that goes with this R), both build arguments. `/etc/R/Rprofile.site` points
+`install.packages()` at Package Manager's ready-built packages for this
+Ubuntu. When JupyterLab or RStudio is on, `entrypoint.sh` chooses the user's R
+library (`R_LIBS_USER`) and makes it if it is missing, so packages go there
+without a question: with a persistent home, R's default under the home
+(`~/R/x86_64-pc-linux-gnu-library/4.5`); otherwise, since that home is small
+and lasts one session, `$TMPDIR/osp-R-library` (R's default again when
+`TMPDIR` is the container's own `/tmp`). The log says which
+(`[r] R packages a user installs go in ...`).
+
 ## Variables
 
 | Variable | Default | Meaning |
@@ -294,6 +397,8 @@ own security data (remote settings and certificate revocation lists).
 | `IGV_GENOME` | not set | the genome IGV opens; set, IGV starts with the session |
 | `IGV_MEMORY` | `2g` | IGV's Java heap ceiling (`-Xmx`): a limit, not a reservation; keep it below the session's memory limit |
 | `OSP_SEED_DESKTOP` | `1` | put the icons in `~/Desktop` at start (links, only the missing ones); `0` leaves `~/Desktop` alone |
+| `OSP_JUPYTER` | `0` | `1` starts JupyterLab, at `/jupyter/` |
+| `OSP_RSTUDIO` | `0` | `1` starts RStudio Server, at `/rstudio/` |
 | `OSP_APP_USER` | `ospuser` | the user name added under `docker run --user <uid>:0` ([local-testing.md](local-testing.md#why---user)), and `USER` when there is no passwd entry |
 
 `OSP_APP_SOCK_DIR` is set by `session-env.sh`.

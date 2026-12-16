@@ -1,0 +1,26 @@
+# Python packages for this image, one per line: name==version. They go into
+# the venv at /opt/venv, which is on PATH: the terminal's python, Snakemake's
+# rules and JupyterLab's "Python 3" kernel all use them.
+#
+# To add a package, add a line; find its name and newest version on
+# https://pypi.org. Pin the exact version (==) so the image builds the same way
+# next month. A user who needs a package that is not here makes an environment
+# of their own with `osp-venv` (README.md, "JupyterLab and RStudio").
+
+# The pipeline
+snakemake==9.27.2
+biopython==1.88
+
+# JupyterLab (OSP_JUPYTER=1), at app-jupyter's version
+jupyterlab==4.6.3
+ipykernel==7.4.0
+ipywidgets==8.1.9
+
+# Data analysis in notebooks (versions as in app-jupyter-scipy)
+pandas==3.1.1
+matplotlib==3.11.2
+seaborn==0.13.2
+scipy==1.18.1
+# Interactive plots; its JupyterLab renderer comes with it, so it has to be in
+# the image to show plots in a notebook (see README.md)
+plotly==7.1.0

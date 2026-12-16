@@ -1,0 +1,37 @@
+#!/bin/bash
+# osp-rstudio <rserver options> - run RStudio Server in the foreground, for
+# entrypoint.sh's supervisor, and stop it together with its R sessions.
+#
+# rserver starts each R session (rsession) in a process group of its own, so
+# stopping rserver's group would leave the R sessions running. This script
+# stays in the foreground, runs rserver, and on TERM, INT or HUP, or when
+# rserver exits, stops every process of its own session (rserver and the R
+# sessions): TERM first, so an R session can save its state, then, after
+# OSP_RSTUDIO_STOP_SECONDS (default 2), KILL for what is left.
+set -u
+
+stop_secs=${OSP_RSTUDIO_STOP_SECONDS:-2}
+sid=$(ps -o sid= -p $$ | tr -d ' ')
+
+stop_all() {
+    trap - TERM INT HUP
+    pkill -TERM -s "$sid" -x 'rserver|rsession' 2>/dev/null
+    local i
+    for (( i = 0; i < stop_secs * 10; i++ )); do
+        pgrep -s "$sid" -x 'rserver|rsession' >/dev/null || break
+        sleep 0.1
+    done
+    pkill -KILL -s "$sid" -x 'rserver|rsession' 2>/dev/null
+}
+
+trap 'stop_all; exit 143' TERM
+trap 'stop_all; exit 130' INT
+trap 'stop_all; exit 129' HUP
+
+/usr/lib/rstudio-server/bin/rserver "$@" &
+rserver_pid=$!
+wait "$rserver_pid"
+rc=$?
+echo "[osp-rstudio] rserver exited ($rc); stopping its R sessions" >&2
+stop_all
+exit "$rc"

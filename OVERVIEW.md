@@ -19,7 +19,8 @@ left them.
 - Looking at genomes, gene annotations and results in IGV, the Integrative
   Genomics Viewer.
 - Cutting out the sequence of a region and searching it with NCBI's web BLAST.
-- Trying out Biopython in a terminal.
+- Trying out Biopython in a terminal, or in a Jupyter notebook.
+- Analyzing results in R with RStudio.
 
 ## What's included
 
@@ -31,6 +32,8 @@ left them.
   editor for copying sequences out.
 - A course's material, when the session is part of a course: copied into
   your own folder when the session starts.
+- JupyterLab (Python and R) and RStudio, when the app turns them on, each in
+  a browser tab of its own, with room for packages of your own.
 
 ## Where it can run
 

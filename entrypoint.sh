@@ -4,7 +4,10 @@
 # session directory.
 #
 #   $OSP_APP_BIND:$OSP_APP_PORT     nginx gate
-#   $OSP_APP_SOCK_DIR/app.sock      websockify + noVNC static files
+#   $OSP_APP_SOCK_DIR/app.sock      the router (nginx): sends each request on, by path
+#   $OSP_APP_SOCK_DIR/novnc.sock    /          websockify + noVNC static files
+#   $OSP_APP_SOCK_DIR/jupyter.sock  /jupyter/  JupyterLab (OSP_JUPYTER=1)
+#   $OSP_APP_SOCK_DIR/rstudio.sock  /rstudio/  RStudio Server (OSP_RSTUDIO=1)
 #   $OSP_APP_SOCK_DIR/vnc.sock      Xvnc (RFB)
 #   $OSP_APP_SOCK_DIR/dbus.sock     the desktop's session bus
 #
@@ -55,6 +58,9 @@ export OSP_APP_HEALTH_PATH="${OSP_APP_HEALTH_PATH:-vnc.html}"
 
 VNC_SOCK="$OSP_APP_SOCK_DIR/vnc.sock"
 APP_SOCK="$OSP_APP_SOCK_DIR/app.sock"
+NOVNC_SOCK="$OSP_APP_SOCK_DIR/novnc.sock"
+JUPYTER_SOCK="$OSP_APP_SOCK_DIR/jupyter.sock"
+RSTUDIO_SOCK="$OSP_APP_SOCK_DIR/rstudio.sock"
 DBUS_SOCK="$OSP_APP_SOCK_DIR/dbus.sock"
 
 # The session bus, PCManFM's single-instance socket and friends put their
@@ -172,13 +178,41 @@ echo "[novnc] Xvnc ready on $VNC_DISPLAY (rfb unix:$VNC_SOCK)"
 #                      reservation; keep it below the session's memory limit.
 #   OSP_SEED_DESKTOP   1 (default): put the launcher icons on the desktop
 #                      (~/Desktop). 0: leave ~/Desktop alone.
+#   OSP_JUPYTER        1: start JupyterLab with the session, at <link>/jupyter/.
+#                      0 (default): don't.
+#   OSP_RSTUDIO        1: start RStudio Server with the session, at
+#                      <link>/rstudio/. 0 (default): don't.
 : "${OSP_COURSE_DIR:=/course}"
 : "${OSP_SEED_COURSE:=1}"
 : "${OSP_SEED_LINK_MB:=10}"
 : "${IGV_GENOME:=}"
 : "${IGV_MEMORY:=2g}"
 : "${OSP_SEED_DESKTOP:=1}"
+: "${OSP_JUPYTER:=0}"
+: "${OSP_RSTUDIO:=0}"
 export IGV_GENOME IGV_MEMORY
+
+# No Python packages from a home directory: Python would put a home's user
+# site (~/.local/lib/python3.14) ahead of the image's packages, for the
+# terminal, Snakemake and every Jupyter kernel. A user's own packages go in an
+# environment of their own (osp-venv), as in app-jupyter.
+export PYTHONNOUSERSITE=1
+
+# Jupyter's own directories, in the session directory as in app-jupyter (the
+# runtime directory holds the kernels' connection files and ipc sockets).
+# Exported before the desktop starts, so osp-venv in the desktop's terminal
+# registers its kernel where this session's JupyterLab finds it.
+if [ "$OSP_JUPYTER" = 1 ]; then
+    JUPYTER_BASE="$OSP_APP_SOCK_DIR/jupyter"
+    mkdir -p "$JUPYTER_BASE"
+    export JUPYTER_CONFIG_DIR="$JUPYTER_BASE/config" \
+           JUPYTER_DATA_DIR="$JUPYTER_BASE/data" \
+           JUPYTER_RUNTIME_DIR="$JUPYTER_BASE/runtime" \
+           IPYTHONDIR="$JUPYTER_BASE/ipython"
+    if [ "${MPLCONFIGDIR:-}" = "" ]; then
+        export MPLCONFIGDIR="$XDG_CACHE_HOME/matplotlib"
+    fi
+fi
 
 # No accessibility bus in this desktop (no screen reader). Without these, GTK
 # programs (Firefox, mousepad) would start one of their own (at-spi), outside
@@ -242,6 +276,27 @@ else
     echo "[desktop] the home ($HOME) is not persistent: Firefox will not start; NCBI BLAST through the user's own browser"
 fi
 
+# R's own library for the user (R_LIBS_USER): where install.packages() puts
+# packages. With a persistent home, R's default, under the home. Otherwise the
+# home is small and lasts one session, so the library goes under $TMPDIR, the
+# job directory under the run profile, as osp-venv's environments do (R's
+# default when TMPDIR is the container's own /tmp). Made when missing, so
+# install.packages() uses it without asking.
+if [ "$OSP_JUPYTER" = 1 ] || [ "$OSP_RSTUDIO" = 1 ]; then
+    case "$_home_persistent:${TMPDIR:-}" in
+        0:/tmp|0:/tmp/|0:|1:*) ;;
+        *) R_LIBS_USER="$TMPDIR/osp-R-library"; export R_LIBS_USER ;;
+    esac
+    _rlib=$(Rscript -e 'cat(path.expand(strsplit(Sys.getenv("R_LIBS_USER"), ":")[[1]][1]))' 2>/dev/null) || _rlib=
+    if [ -n "$_rlib" ]; then
+        if mkdir -p "$_rlib" 2>/dev/null; then
+            echo "[r] R packages a user installs go in $_rlib"
+        else
+            echo "[r] $_rlib cannot be made; install.packages() will ask where to install" >&2
+        fi
+    fi
+fi
+
 # The desktop's icons: links in ~/Desktop to the image's launchers in
 # /usr/share/applications, so they follow the image (a persistent home keeps
 # links, not old copies). Only missing ones are made: a file of the user's
@@ -251,6 +306,8 @@ fi
 if [ "$OSP_SEED_DESKTOP" = 1 ]; then
     _launchers="files terminal text-editor igv"
     [ "$_home_persistent" = 1 ] && _launchers="$_launchers firefox"
+    [ "$OSP_JUPYTER" = 1 ] && _launchers="$_launchers jupyter"
+    [ "$OSP_RSTUDIO" = 1 ] && _launchers="$_launchers rstudio"
     _launchers="$_launchers logout"
     if mkdir -p "$HOME/Desktop" 2>/dev/null; then
         # PCManFM orders the icons by date (pcmanfm.conf); each link gets a
@@ -328,22 +385,114 @@ fi
 # keeping its temporary files in /tmp.
 osp_spawn critical websockify websockify -- env -u OSP_APP_TOKEN TMPDIR="$OSP_APP_SOCK_DIR" websockify \
     --web=/usr/share/novnc \
-    --unix-listen="$APP_SOCK" --unix-listen-mode=0600 \
+    --unix-listen="$NOVNC_SOCK" --unix-listen-mode=0600 \
     --unix-target="$VNC_SOCK"
 
-# Do not start the gate until websockify is accepting connections, or the first
-# request gets a 502.
+# --- JupyterLab and RStudio ---------------------------------------------------
+#
+# Each on a Unix socket of its own, reached through the router below at
+# /jupyter/ and /rstudio/. Both are helpers: shutting one down (JupyterLab's
+# File > Shut Down, RStudio's Quit) ends only that program; the desktop and
+# the other carry on. Both start in the working directory.
+
+# JupyterLab: as in app-jupyter's entrypoint.sh (its own token off behind the
+# gate, kernels on ipc sockets, websocket URLs built for https), with
+# base_url /jupyter/.
+if [ "$OSP_JUPYTER" = 1 ]; then
+    osp_spawn helper jupyter jupyter-lab -- env -u OSP_APP_TOKEN jupyter-lab \
+        --ServerApp.sock="$JUPYTER_SOCK" \
+        --ServerApp.sock_mode=0600 \
+        --ServerApp.base_url=/jupyter/ \
+        --ServerApp.root_dir="$PWD" \
+        --IdentityProvider.token= \
+        --ServerApp.allow_root=True \
+        --ServerApp.open_browser=False \
+        --ServerApp.allow_remote_access=True \
+        --ServerApp.trust_xheaders=True \
+        --KernelManager.transport=ipc \
+        --ServerApp.terminado_settings="{'shell_command': ['/bin/bash']}"
+    : > "$OSP_APP_SOCK_DIR/jupyter.on"     # the router's sign that it is on
+    echo "[app] JupyterLab starting on unix:$JUPYTER_SOCK, at /jupyter/"
+fi
+
+# RStudio Server, run as the session's user with RStudio's own sign-in off
+# (auth-none) behind the gate, for whatever uid the session runs as
+# (auth-minimum-user-id=0: RStudio otherwise refuses uids below 1000).
+# Everything it writes for the server goes in the session directory: its data
+# directory, pid file, database (SQLite) and the key for its cookies, made new
+# for each session. rsession, the R session
+# it starts, keeps the user's RStudio settings under ~/.config and
+# ~/.local/share as usual, and starts in the working directory.
+if [ "$OSP_RSTUDIO" = 1 ] && ! getent passwd "$(id -u)" >/dev/null 2>&1; then
+    # rserver looks the user up by name. Apptainer always supplies the entry;
+    # under Docker, --user <uid>:0 lets web/session-env.sh add one.
+    echo "[app] RStudio not started: uid $(id -u) has no passwd entry (under Docker, run with --user \"\$(id -u):0\")" >&2
+elif [ "$OSP_RSTUDIO" = 1 ]; then
+    RS_DIR="$OSP_APP_SOCK_DIR/rstudio"
+    mkdir -p "$RS_DIR/data" "$RS_DIR/db"
+    printf 'provider=sqlite\ndirectory=%s\n' "$RS_DIR/db" > "$RS_DIR/database.conf"
+    od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$RS_DIR/secure-cookie-key"
+    printf 'session-default-working-dir=%s\nsession-default-new-project-dir=%s\n' \
+        "$PWD" "$PWD" > "$RS_DIR/rsession.conf"
+    # rserver starts R sessions with an environment of its own making; these
+    # settings are added to it by osp-rsession (config/r/osp-rsession): R's
+    # temporary files under $TMPDIR, the user's R library chosen above, the
+    # session's Python and cache settings, and the UTF-8 locale.
+    {
+        printf 'TMPDIR=%s\n' "$TMPDIR"
+        printf 'XDG_CACHE_HOME=%s\n' "$XDG_CACHE_HOME"
+        printf 'PYTHONNOUSERSITE=1\n'
+        printf 'LANG=%s\n' "${LANG:-C.UTF-8}"
+        [ -z "${R_LIBS_USER:-}" ] || printf 'R_LIBS_USER=%s\n' "$R_LIBS_USER"
+    } > "$RS_DIR/rsession-env"
+    # osp-rstudio runs rserver and stops it with its R sessions
+    # (config/r/osp-rstudio).
+    osp_spawn helper rstudio osp-rstudio -- env -u OSP_APP_TOKEN osp-rstudio \
+        --server-user="$USER" \
+        --auth-none=1 \
+        --auth-minimum-user-id=0 \
+        --server-daemonize=0 \
+        --www-socket="$RSTUDIO_SOCK" \
+        --www-root-path=/rstudio \
+        --server-pid-file="$RS_DIR/rserver.pid" \
+        --server-data-dir="$RS_DIR/data" \
+        --database-config-file="$RS_DIR/database.conf" \
+        --secure-cookie-key-file="$RS_DIR/secure-cookie-key" \
+        --rsession-config-file="$RS_DIR/rsession.conf" \
+        --rsession-path=/usr/local/bin/osp-rsession \
+        --rsession-which-r=/usr/bin/R
+    : > "$OSP_APP_SOCK_DIR/rstudio.on"     # the router's sign that it is on
+    echo "[app] RStudio starting on unix:$RSTUDIO_SOCK, at /rstudio/"
+fi
+
+# The router: on app.sock, the socket the gate forwards to, it sends /jupyter/
+# and /rstudio/ to their programs and everything else to websockify. Its
+# configuration is rendered into the session directory; only the two names
+# listed are replaced.
+ROUTER_DIR="$OSP_APP_SOCK_DIR/router"
+mkdir -p "$ROUTER_DIR"
+OSP_APP_SOCK_DIR="$OSP_APP_SOCK_DIR" ROUTER_DIR="$ROUTER_DIR" \
+    envsubst '${OSP_APP_SOCK_DIR} ${ROUTER_DIR}' \
+    < /app/router/router.conf.template > "$ROUTER_DIR/nginx.conf"
+osp_spawn critical router nginx -- env -u OSP_APP_TOKEN nginx -e stderr -c "$ROUTER_DIR/nginx.conf"
+
+# Do not start the gate until websockify and the router are accepting
+# connections, or the first request gets a 502.
 _i=0
-until [ -S "$APP_SOCK" ] && python3 -c '
+until [ -S "$NOVNC_SOCK" ] && [ -S "$APP_SOCK" ] && python3 -c '
 import socket, sys
 s = socket.socket(socket.AF_UNIX)
 s.settimeout(1)
-s.connect(sys.argv[1])' "$APP_SOCK" 2>/dev/null; do
+s.connect(sys.argv[1])
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(1)
+s.connect(sys.argv[2])' "$NOVNC_SOCK" "$APP_SOCK" 2>/dev/null; do
     _i=$((_i + 1))
-    [ "$_i" -lt 100 ] || { echo "[novnc] websockify did not start" >&2; exit 1; }
+    [ "$_i" -lt 100 ] || { echo "[novnc] websockify or the router did not start" >&2; exit 1; }
     sleep 0.1
 done
-echo "[novnc] websockify on unix:$APP_SOCK -> unix:$VNC_SOCK"
+echo "[novnc] websockify on unix:$NOVNC_SOCK -> unix:$VNC_SOCK"
+echo "[router] on unix:$APP_SOCK: / -> noVNC, /jupyter/ -> JupyterLab, /rstudio/ -> RStudio"
 
 # The gate. token-gate.sh execs nginx, so the registered pid is nginx's.
 osp_spawn critical gate nginx -- /app/web/token-gate.sh

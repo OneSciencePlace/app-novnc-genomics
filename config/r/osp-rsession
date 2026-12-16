@@ -1,0 +1,23 @@
+#!/bin/bash
+# osp-rsession <rsession arguments> - start RStudio's R session with the
+# session's settings added to its environment, then become rsession.
+#
+# rserver (run with --rsession-path pointing here) starts each R session with
+# an environment of its own making. entrypoint.sh writes the settings to add,
+# NAME=value per line, to rsession-env beside the rsession.conf that rserver
+# passes as --config-file: TMPDIR, XDG_CACHE_HOME, PYTHONNOUSERSITE, LANG,
+# and R_LIBS_USER when the session chose one.
+conf=
+prev=
+for a in "$@"; do
+    [ "$prev" = --config-file ] && conf=$a
+    prev=$a
+done
+if [ -n "$conf" ] && [ -r "${conf%/*}/rsession-env" ]; then
+    while IFS='=' read -r name value; do
+        case $name in
+            TMPDIR|XDG_CACHE_HOME|PYTHONNOUSERSITE|LANG|R_LIBS_USER) export "$name=$value" ;;
+        esac
+    done < "${conf%/*}/rsession-env"
+fi
+exec /usr/lib/rstudio-server/bin/rsession "$@"

@@ -1,0 +1,14 @@
+
+## Added by app-novnc-genomics. Where install.packages() downloads from in a
+## session: Posit Package Manager, which has ready-built packages for this
+## Ubuntu, so packages install without a compiler (the image has none).
+## Installs need network access from the compute node. A package goes into
+## the user's own library (R_LIBS_USER), which the session makes at start.
+local({
+    options(
+        repos = c(CRAN = "https://packagemanager.posit.co/cran/__linux__/resolute/latest"),
+        BioC_mirror = "https://packagemanager.posit.co/bioconductor/__linux__/resolute/latest",
+        HTTPUserAgent = sprintf("R/%s R (%s)", getRversion(),
+                                paste(getRversion(), R.version$platform, R.version$arch, R.version$os))
+    )
+})
