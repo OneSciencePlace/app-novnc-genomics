@@ -45,6 +45,17 @@ the variable name).
   `?token=` again. Over `localhost`, the cookie exchange, the redirect and the
   websocket behave as they will through OSP.
 
+### With JupyterLab and RStudio
+
+Add `-e OSP_JUPYTER=1 -e OSP_RSTUDIO=1` to either `docker run` line, and
+run with `--user "$(id -u):0"`: RStudio Server looks your uid up by name, and
+with group `0` the entrypoint adds a passwd entry (below). Open the
+desktop's link first, then `http://localhost:6080/jupyter/` and
+`http://localhost:6080/rstudio/` in new tabs. The start-up log has
+`[app] JupyterLab starting ...`, `[app] RStudio starting ...` and the
+router's line. Without the variables, those two addresses answer that the
+program is not running.
+
 ### With a persistent home and a course
 
 Firefox (NCBI BLAST, an icon on the desktop) starts only when the home is
@@ -148,7 +159,7 @@ above.
 Each time, nothing of the session should be left running:
 
 ```bash
-ps -u "$USER" -o pid,comm | grep -E 'Xvnc|websockify|nginx|fluxbox|dbus-daemon|pcmanfm|xfce4-terminal|xfconfd|dconf|mousepad|java|firefox' || echo "nothing left"
+ps -u "$USER" -o pid,comm | grep -E 'Xvnc|websockify|nginx|fluxbox|dbus-daemon|pcmanfm|xfce4-terminal|xfconfd|dconf|mousepad|java|firefox|jupyter|python|rserver|rsession|R$' || echo "nothing left"
 ```
 
 The session's log names what ended it, in its last `[supervise]` line.

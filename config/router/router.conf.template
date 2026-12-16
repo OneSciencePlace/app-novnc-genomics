@@ -1,0 +1,117 @@
+# router.conf.template - the session's router: one nginx, behind the gate, that
+# sends each request to the program it is for, by path. Rendered at start by
+# entrypoint.sh with envsubst, which replaces only OSP_APP_SOCK_DIR and
+# ROUTER_DIR (written as shell variables below); every other $variable is
+# nginx's own.
+#
+#   /            -> novnc.sock     websockify: noVNC's pages and the desktop
+#   /jupyter/    -> jupyter.sock   JupyterLab (OSP_JUPYTER=1)
+#   /rstudio/    -> rstudio.sock   RStudio Server (OSP_RSTUDIO=1)
+#
+# It listens on app.sock, the socket the gate forwards to. Everything it
+# writes is under ROUTER_DIR, in the session directory.
+
+worker_processes  1;
+daemon            off;
+pid               ${ROUTER_DIR}/nginx.pid;
+error_log         stderr warn;
+
+events {
+    worker_connections  1024;
+}
+
+http {
+    include       /etc/nginx/mime.types;
+    default_type  application/octet-stream;
+
+    access_log            off;
+    client_body_temp_path ${ROUTER_DIR}/body;
+    proxy_temp_path       ${ROUTER_DIR}/proxy;
+    fastcgi_temp_path     ${ROUTER_DIR}/fastcgi;
+    uwsgi_temp_path       ${ROUTER_DIR}/uwsgi;
+    scgi_temp_path        ${ROUTER_DIR}/scgi;
+
+    server_tokens        off;
+    client_max_body_size 0;
+
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        ''      close;
+    }
+
+    # The Host header the programs get. The gate passes the host without its
+    # port, which is all there is behind the Satellite proxy (https, port
+    # 443). On an address with a port, as http://localhost:6080 in a local
+    # test, JupyterLab would then see a browser's websocket Origin
+    # (localhost:6080) differ from Host (localhost) and turn the websocket
+    # away. When the Origin names this same host, its port is put back.
+    map "$http_origin|$host" $osp_host {
+        "~^https?://(?<osp_oh>[^/:]+)(?<osp_op>:[0-9]+)?/?\|(?P=osp_oh)$" "$osp_oh$osp_op";
+        default $host;
+    }
+
+    # max_fails=0: a program that starts after the router is used as soon as
+    # its socket answers.
+    upstream osp_novnc   { server unix:${OSP_APP_SOCK_DIR}/novnc.sock   max_fails=0; }
+    upstream osp_jupyter { server unix:${OSP_APP_SOCK_DIR}/jupyter.sock max_fails=0; }
+    upstream osp_rstudio { server unix:${OSP_APP_SOCK_DIR}/rstudio.sock max_fails=0; }
+
+    server {
+        listen       unix:${OSP_APP_SOCK_DIR}/app.sock default_server;
+        server_name  _;
+        absolute_redirect off;
+
+        # Every proxy_set_header here, at server level, and none in the
+        # locations: nginx inherits proxy_set_header only into a location
+        # that sets none of its own. The forwarded headers are the gate's,
+        # passed on.
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $osp_host;
+        proxy_set_header   X-Real-IP         $http_x_real_ip;
+        proxy_set_header   X-Forwarded-For   $http_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $http_x_forwarded_proto;
+        proxy_set_header   X-Forwarded-Host  $http_x_forwarded_host;
+        proxy_set_header   Upgrade           $http_upgrade;
+        proxy_set_header   Connection        $connection_upgrade;
+        proxy_buffering    off;
+        proxy_read_timeout 86400s;
+        proxy_send_timeout 86400s;
+
+        # JupyterLab runs with base_url /jupyter/, so the path is passed as is.
+        location = /jupyter { return 302 /jupyter/; }
+        location /jupyter/ {
+            proxy_pass http://osp_jupyter;
+            error_page 502 503 504 = @no_jupyter;
+            # Off in this session (entrypoint.sh makes jupyter.on when it is
+            # on): the same answer, without trying the socket.
+            if (!-f ${OSP_APP_SOCK_DIR}/jupyter.on) { return 503; }
+        }
+
+        # RStudio Server runs with www-root-path /rstudio and is given the
+        # path without it. Its redirects name a scheme and host (https, and
+        # the host without its port); they are made relative, so they work
+        # on any address the browser used, http://localhost:6080 included.
+        location = /rstudio { return 302 /rstudio/; }
+        location /rstudio/ {
+            proxy_pass http://osp_rstudio/;
+            proxy_redirect ~^https?://[^/]+(/rstudio/.*)$ $1;
+            error_page 502 503 504 = @no_rstudio;
+            # Off in this session (entrypoint.sh makes rstudio.on when it is
+            # on): the same answer, without trying the socket.
+            if (!-f ${OSP_APP_SOCK_DIR}/rstudio.on) { return 503; }
+        }
+
+        location / {
+            proxy_pass http://osp_novnc;
+        }
+
+        location @no_jupyter {
+            default_type text/plain;
+            return 503 "JupyterLab is not running in this session. It starts with the session when the app sets OSP_JUPYTER=1; if it does, wait a few seconds and reload.\n";
+        }
+        location @no_rstudio {
+            default_type text/plain;
+            return 503 "RStudio is not running in this session. It starts with the session when the app sets OSP_RSTUDIO=1; if it does, wait a few seconds and reload.\n";
+        }
+    }
+}

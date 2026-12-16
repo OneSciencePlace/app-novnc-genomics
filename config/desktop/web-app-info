@@ -1,0 +1,28 @@
+#!/bin/sh
+# web-app-info jupyter|rstudio - say where JupyterLab or RStudio is: in a
+# browser tab of its own, at this session's address with /jupyter/ or
+# /rstudio/ as the path. (The desktop's icons for them run this.)
+set -eu
+case "${1:-}" in
+    jupyter) _name=JupyterLab; _path=/jupyter/ ;;
+    rstudio) _name=RStudio;    _path=/rstudio/ ;;
+    *) echo "usage: web-app-info jupyter|rstudio" >&2; exit 2 ;;
+esac
+_text="$_name opens in a browser tab of its own, next to this desktop.
+
+Copy this desktop's address from your browser into a new tab and
+replace everything after the host name with $_path
+
+For example:
+    https://(this session's host)$_path
+    http://localhost:6080$_path     (on your own computer)
+
+Files you save there are in the same working directory as here."
+if [ -n "${DISPLAY:-}" ] && command -v zenity >/dev/null 2>&1; then
+    # --no-markup: the text is shown as it is, not read as Pango markup.
+    # GDK_DISABLE=gl: zenity (GTK 4) draws without OpenGL, which the
+    # desktop's X server does not offer.
+    GDK_DISABLE=gl zenity --info --title="$_name" --no-wrap --no-markup --text="$_text"
+else
+    printf '%s\n' "$_text"
+fi

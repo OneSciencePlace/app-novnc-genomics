@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=RStudio
+Comment=R in a browser tab: where to open it
+Exec=web-app-info rstudio
+Icon=rstudio
+Terminal=false
+Categories=Science;Education;

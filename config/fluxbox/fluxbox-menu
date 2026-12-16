@@ -9,6 +9,8 @@
    [exec] (IGV) {igv}
    [exec] (Firefox: NCBI BLAST) {ncbi-blast-web}
    [exec] (Text editor) {mousepad --disable-server}
+   [exec] (JupyterLab: where to open it) {web-app-info jupyter}
+   [exec] (RStudio: where to open it) {web-app-info rstudio}
    [separator]
    [exec] (Log out) {end-session}
    [separator]

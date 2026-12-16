@@ -3,7 +3,8 @@
 # this repo: a fix to them reaches this image by bumping this line.
 FROM ghcr.io/onescienceplace/app-kit:1.5.1@sha256:c8f58fe41317384813900c408fbd618c2f531c4e1a983405a61f223a226a255a AS kit
 
-# Snakemake and Biopython, in a venv. One of snakemake's
+# The Python packages of requirements.txt (Snakemake, Biopython, JupyterLab
+# and the notebook packages), in a venv. One of snakemake's
 # dependencies (immutables) has no ready-built wheel for Python 3.14, so it is
 # compiled here, in a stage of its own, and only /opt/venv goes into the image:
 # no compiler in it. Same base image as below, so the venv's paths and Python
@@ -13,10 +14,32 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-venv python3-dev gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir \
-        snakemake==9.27.2 \
-        biopython==1.88
+    && PIP_DISABLE_PIP_VERSION_CHECK=1 /opt/venv/bin/pip install --no-cache-dir \
+        -r /tmp/requirements.txt
+
+# The R packages of r-packages.txt, in a stage of its own for the same reason:
+# Bioconductor packages are compiled from source, and only the site library
+# goes into the image. R is Ubuntu's, at the same version as below. CRAN
+# packages come from Posit Package Manager's snapshot of R_CRAN_DATE;
+# Bioconductor's from release R_BIOC_VERSION, the one that goes with this R.
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS rlib
+ENV DEBIAN_FRONTEND=noninteractive
+ARG R_VERSION=4.5.2-1ubuntu2
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        r-base-core="$R_VERSION" r-base-dev="$R_VERSION" \
+        libcurl4-openssl-dev libssl-dev libxml2-dev zlib1g-dev libbz2-dev \
+        liblzma-dev libdeflate-dev libzmq3-dev \
+    && rm -rf /var/lib/apt/lists/*
+ARG R_DISTRO=resolute
+ARG R_CRAN_DATE=2026-12-01
+ARG R_BIOC_VERSION=3.22
+COPY r-packages.txt /tmp/r-packages.txt
+COPY config/r/install-packages.R /tmp/install-packages.R
+RUN R_DISTRO="$R_DISTRO" R_CRAN_DATE="$R_CRAN_DATE" R_BIOC_VERSION="$R_BIOC_VERSION" \
+        Rscript /tmp/install-packages.R /tmp/r-packages.txt
 
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
@@ -89,12 +112,62 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         unzip gnupg \
     && rm -rf /var/lib/apt/lists/*
 
-# Snakemake and Biopython, pinned, in a venv built in the `venv` stage above
-# (no compiler in this image), on PATH. The venv also supplies the bare
-# `python` the Snakefile's rules call (Ubuntu has only `python3`).
+# The Python packages (requirements.txt), pinned, in a venv built in the
+# `venv` stage above (no compiler in this image), on PATH. The venv also
+# supplies the bare `python` the Snakefile's rules call (Ubuntu has only
+# `python3`), and JupyterLab.
 COPY --from=venv /opt/venv /opt/venv
-ENV PATH=/opt/venv/bin:$PATH
-RUN snakemake --version && python -c 'import Bio; print("biopython", Bio.__version__)'
+# A UTF-8 locale (C.UTF-8 is built into glibc), for the terminal, pip's
+# progress bars and R.
+ENV PATH=/opt/venv/bin:$PATH \
+    LANG=C.UTF-8
+RUN snakemake --version && python -c 'import Bio; print("biopython", Bio.__version__)' \
+    && jupyter-lab --version
+
+# --- JupyterLab and RStudio (OSP_JUPYTER=1, OSP_RSTUDIO=1) --------------------
+#
+# R from Ubuntu, at the version the `rlib` stage built the R packages with,
+# and the libraries those packages link to; then the packages themselves.
+# RStudio Server is Posit's .deb (the build Posit lists for this Ubuntu),
+# checked against its sha256. Its service files are not used: entrypoint.sh
+# starts rserver as the session's user, on a Unix socket.
+ARG R_VERSION=4.5.2-1ubuntu2
+ARG RSTUDIO_VERSION=2026.11.1-204
+ARG RSTUDIO_SHA256=9119d8a833dc3ffb12c27f66d9f42e35159fdf57da18c640608c82dfa3e8c1d2
+ADD --checksum=sha256:${RSTUDIO_SHA256} \
+    https://download2.rstudio.org/server/jammy/amd64/rstudio-server-${RSTUDIO_VERSION}-amd64.deb /tmp/rstudio-server.deb
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        r-base-core="$R_VERSION" \
+        libcurl4t64 libxml2-16 libdeflate0 libzmq5 \
+        /tmp/rstudio-server.deb \
+    && rm -rf /var/lib/apt/lists/* /tmp/rstudio-server.deb \
+    && rm -rf /etc/systemd /etc/init.d/rstudio-server /lib/systemd/system/rstudio-server.service \
+    && ln -sf /usr/lib/rstudio-server/bin/rserver /usr/local/bin/rserver
+# osp-rstudio: runs rserver in the foreground and stops its R sessions with
+# it. osp-rsession: starts each R session with the session's settings.
+COPY config/r/osp-rstudio config/r/osp-rsession /usr/local/bin/
+COPY --from=rlib /usr/local/lib/R/site-library /usr/local/lib/R/site-library
+# Where install.packages() downloads from in a session.
+COPY config/r/Rprofile.site /tmp/Rprofile.site
+RUN cat /tmp/Rprofile.site >> /etc/R/Rprofile.site && rm /tmp/Rprofile.site \
+    && missing=$(find /usr/local/lib/R/site-library -name '*.so' -exec ldd {} + 2>/dev/null | grep 'not found' | sort -u); \
+    [ -z "$missing" ] || echo "[build] WARNING: R packages need libraries that are not installed: $missing" >&2; \
+    Rscript -e 'for (p in c("IRkernel", "Biostrings", "GenomicRanges", "rtracklayer")) suppressPackageStartupMessages(library(p, character.only = TRUE))' \
+    && echo "[build] R packages load"
+
+# The R kernel for JupyterLab, for every user (/usr/local/share/jupyter).
+RUN Rscript -e 'IRkernel::installspec(user = FALSE, displayname = "R")' \
+    && jupyter kernelspec list
+
+# osp-venv: a user's own Python environment and kernel (README.md); the
+# desktop's JupyterLab and RStudio icons say where those open; and the
+# router that sends /jupyter/ and /rstudio/ to them (entrypoint.sh).
+COPY config/jupyter/osp-venv /usr/local/bin/osp-venv
+COPY config/desktop/web-app-info /usr/local/bin/web-app-info
+COPY config/router/router.conf.template /app/router/router.conf.template
+RUN rserver --help 2>&1 | grep -q -- '--www-socket' \
+        || echo "[build] WARNING: rserver has no --www-socket option: RStudio will not start" >&2; \
+    echo "[build] rserver checked"
 
 # IGV, the platform-independent build (Java comes from the package above),
 # checked against its sha256. Its command port (TCP 60151, on by default) is
@@ -103,9 +176,15 @@ ARG IGV_VERSION=2.19.9
 ARG IGV_SHA256=733131d4537c7158b23c976cb57f2490afd609fc38153f4861bef88a36edf105
 ADD --checksum=sha256:${IGV_SHA256} \
     https://data.broadinstitute.org/igv/projects/downloads/2.19/IGV_${IGV_VERSION}.zip /tmp/igv.zip
+# igv.args's line for JIDE names a module (jide.common) and Windows packages
+# that IGV's platform-independent build does not have on Linux; Java warns
+# about each at every start. That line is dropped.
 RUN unzip -q /tmp/igv.zip -d /opt \
     && mv /opt/IGV_${IGV_VERSION} /opt/igv \
-    && rm /tmp/igv.zip
+    && rm /tmp/igv.zip \
+    && sed -i '/=jide\.common/d' /opt/igv/igv.args \
+    && if grep -q 'jide' /opt/igv/igv.args; then \
+           echo "[build] WARNING: igv.args still names jide; IGV will warn at start" >&2; fi
 COPY config/igv/prefs.properties /etc/xdg/igv/prefs.properties
 COPY config/igv/igv /usr/local/bin/igv
 
@@ -242,10 +321,12 @@ COPY entrypoint.sh /app/entrypoint.sh
 # `docker run --user`, or any user at all under Apptainer -- cannot even read.
 # Git only tracks the exec bit, so this is not something the repo can guarantee.
 # The kit's files arrive with their modes set.
-RUN chmod -R a+rX /app /opt/igv /etc/xdg/igv /etc/firefox \
-    && chmod 0644 /etc/X11/fluxbox/fluxbox-menu \
+RUN chmod -R a+rX /app /opt/igv /etc/xdg/igv /etc/firefox /usr/local/lib/R/site-library \
+        /usr/local/share/jupyter \
+    && chmod 0644 /etc/X11/fluxbox/fluxbox-menu /etc/R/Rprofile.site \
     && chmod 0755 /app/entrypoint.sh /usr/local/bin/igv /usr/local/bin/ncbi-blast-web \
-        /usr/local/bin/end-session
+        /usr/local/bin/end-session /usr/local/bin/osp-venv /usr/local/bin/web-app-info \
+        /usr/local/bin/osp-rstudio /usr/local/bin/osp-rsession
 
 # Setuid and setgid bits stripped, after the last package install.
 RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} + || true

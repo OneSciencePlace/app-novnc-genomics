@@ -11,7 +11,9 @@ for one-off sessions. On the desktop:
   (below) on a machine that can reach the internet;
 - **a text editor**, for copying a sequence out through noVNC's clipboard;
 - **a course's material**, when the course mounts it: copied into the working
-  directory at start (below).
+  directory at start (below);
+- **JupyterLab and RStudio**, when the app turns them on: each in a browser
+  tab of its own, on the same session (below).
 
 The image holds no course material. A course keeps its own (labs, data,
 instructions) and its app definition binds it into each session; the same
@@ -83,6 +85,53 @@ for Intel and AMD processors; under emulation it may fail to start.
   noVNC's clipboard panel (or download the file through the portal) and
   paste it into NCBI BLAST in your own browser.
 
+## JupyterLab and RStudio
+
+The image also has JupyterLab and RStudio Server. They are off unless the app
+turns them on with `OSP_JUPYTER=1` and `OSP_RSTUDIO=1` (Settings, below).
+Then each opens in a browser tab of its own, at the session's address with
+its own path:
+
+| | Address |
+|---|---|
+| the desktop | the session's link, as before |
+| JupyterLab | the same address with the path `/jupyter/`, e.g. `http://localhost:6080/jupyter/` |
+| RStudio | the same address with the path `/rstudio/`, e.g. `http://localhost:6080/rstudio/` |
+
+Open the desktop's link first (it signs the browser in to the session), then
+the other addresses in new tabs. Under Docker, RStudio needs a user name for
+your uid: run with `--user "$(id -u):0"` ([docs/local-testing.md](docs/local-testing.md#why---user)). The desktop has a JupyterLab and an RStudio
+icon that show the address. All three work in the same working directory, so
+a file saved in one is there in the others.
+
+- **JupyterLab** has a "Python 3" kernel with the image's Python packages
+  (Biopython, Snakemake, pandas, matplotlib, seaborn, SciPy, plotly;
+  `requirements.txt`) and an "R" kernel with its R packages. **File > Shut
+  Down** stops JupyterLab only; the desktop carries on.
+- **RStudio** has the image's R packages (`r-packages.txt`: ggplot2, dplyr,
+  tidyr, readr, Biostrings, GenomicRanges, rtracklayer). It opens without a
+  sign-in, in the working directory.
+- **Python packages of your own:** run `osp-venv` in a terminal (the
+  desktop's or JupyterLab's). It makes an environment, `mine` (or
+  `osp-venv <name>`), that still sees the image's packages, and a kernel,
+  "Python 3 (mine)", where `%pip install <package>` works. In a terminal:
+  `source <its folder>/bin/activate`, then `pip install`. The environment is
+  under `$TMPDIR` (the working directory when there is none), so it lasts as
+  long as that folder; run `osp-venv <name>` again in each new session to get
+  its kernel back. A package that adds to JupyterLab itself (a renderer or a
+  widget) works only from the image, since JupyterLab loads those when it
+  starts: plotly is in the image for that reason.
+- **R packages of your own:** `install.packages("<name>")` in RStudio or the
+  R kernel installs into your own R library, made at start: under the home
+  when it lasts between sessions, otherwise under `$TMPDIR`, beside the
+  `osp-venv` environments.
+  Packages come ready-built from Posit Package Manager; the image has no
+  compiler, so a package that has to be compiled (most Bioconductor packages
+  not already in the image) does not install.
+- Installing packages needs network access from the compute node, which many
+  clusters do not give. Packages a whole class needs belong in
+  `requirements.txt` or `r-packages.txt`, in a new release.
+
 ## On OSP
 
 On OSP you start the app from the portal, which runs the container on a
@@ -135,6 +184,8 @@ box, as `NAME=value` ([docs/osp-app-setup.md](docs/osp-app-setup.md)).
 | `IGV_GENOME` | not set | the genome IGV opens: a `.genome.json`, a FASTA with its `.fai`, or an IGV genome ID. Set, IGV starts with the session; not set, it is only on the desktop |
 | `IGV_MEMORY` | `2g` | the most memory IGV may use; raise it for large data, but keep it below the session's memory limit |
 | `OSP_SEED_DESKTOP` | `1` | put the icons on the desktop (`~/Desktop`) at start, never replacing a file of yours; `0` leaves `~/Desktop` alone |
+| `OSP_JUPYTER` | `0` | `1` starts JupyterLab with the session, at `/jupyter/` |
+| `OSP_RSTUDIO` | `0` | `1` starts RStudio Server with the session, at `/rstudio/` |
 
 The full list is in [docs/how-it-works.md](docs/how-it-works.md#variables).
 
@@ -155,8 +206,10 @@ The full list is in [docs/how-it-works.md](docs/how-it-works.md#variables).
 
 | File | What it is |
 |---|---|
-| `Dockerfile` | the image: Ubuntu, TigerVNC, noVNC, websockify, the desktop (fluxbox, PCManFM, xfce4-terminal), the genomics tools, IGV, Firefox, and the shared session files from `app-kit` |
-| `entrypoint.sh` | copies a mounted course's material into the working directory, starts the desktop, IGV, the web bridge and the gate, and watches them |
-| `config/` | what the image ships for IGV (preference overrides, launcher), Firefox (policies, launcher), the desktop (its icons, which program opens which file, PCManFM's and GTK's settings, `end-session`) and fluxbox (its fallback menu) |
+| `Dockerfile` | the image: Ubuntu, TigerVNC, noVNC, websockify, the desktop (fluxbox, PCManFM, xfce4-terminal), the genomics tools, IGV, Firefox, JupyterLab, R and RStudio Server, and the shared session files from `app-kit` |
+| `requirements.txt` | the Python packages, pinned: Snakemake, Biopython, JupyterLab and the notebook packages |
+| `r-packages.txt` | the R packages, CRAN and Bioconductor; their versions are fixed by the snapshots named in the `Dockerfile` |
+| `entrypoint.sh` | copies a mounted course's material into the working directory, starts the desktop, IGV, the web bridge, JupyterLab and RStudio when they are on, the router and the gate, and watches them |
+| `config/` | what the image ships for IGV (preference overrides, launcher), Firefox (policies, launcher), the desktop (its icons, which program opens which file, PCManFM's and GTK's settings, `end-session`, `web-app-info`), fluxbox (its fallback menu), Jupyter (`osp-venv`), R (the package installer, `Rprofile.site`) and the router (its nginx configuration) |
 | `.github/workflows/build-and-push.yml` | builds the image and its `.sif` on every commit to `main` and every release; the same file in every `app-*` repository |
 | `docs/` | the documentation above |
