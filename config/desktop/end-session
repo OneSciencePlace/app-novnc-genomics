@@ -7,11 +7,17 @@
 # them. That is deliberate -- a dropped link should not lose your work -- which
 # is why ending the session has to be something you ask for.
 #
-# What it does: asks the session leader (the process whose clean exit is a
-# log-out) to quit. The supervisor (entrypoint.sh, web/supervise.sh) sees it go
-# and stops everything else -- the gate, the applications, the X server -- and
-# the session ends with status 0, as a log-out should. Under Docker the
-# container then stops; under Apptainer `apptainer run` returns.
+# What it does: asks the supervisor (entrypoint.sh, web/supervise.sh) to end
+# the session, with SIGUSR1 to the pid in $OSP_APP_SOCK_DIR/supervisor.pid, as
+# the page's End session does. The supervisor stops everything -- the gate,
+# the applications, the window manager, the X server -- and the session ends
+# with status 0, as a log-out should. With a kit older than 1.6.0 (no
+# supervisor.pid) it asks the session leader to quit instead (TERM). Under
+# Docker the container then stops; under Apptainer `apptainer run` returns.
+#
+# The signal is sent a second after this script has exited, by a process of
+# its own: run from fluxbox's menu, this script is fluxbox's child, and
+# fluxbox fails if it is told to stop while that child is still exiting.
 #
 #   end-session          ask first if there is a display, then end it
 #   end-session --force  no question
@@ -65,6 +71,10 @@ already saved in your working directory are kept."
     fi
 fi
 
-# The leader is fluxbox, which exits 0 on TERM: a normal log-out.
+_sup="$(cat "$_dir/supervisor.pid" 2>/dev/null || true)"
+case "$_sup" in
+    ''|*[!0-9]*) _sig=TERM; _to=$_pid ;;    # the leader, fluxbox: exits 0 on TERM
+    *)           _sig=USR1; _to=$_sup ;;
+esac
 echo "end-session: logging out (session leader $_comm, pid $_pid)"
-kill -TERM "$_pid"
+( sleep 1; kill -"$_sig" "$_to" ) </dev/null >/dev/null 2>&1 &

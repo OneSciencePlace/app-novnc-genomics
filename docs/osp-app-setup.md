@@ -135,8 +135,10 @@ open on the job directory (and IGV, if `IGV_GENOME` is set).
 
 - **Closing the tab does not end the session.** Click **Connect** again to get back
   to your windows.
-- **To end it,** double-click **Log out** on the desktop and confirm, or
-  send Ctrl+Alt+Del from noVNC's side menu. The job then shows Finished.
+- **To end it,** choose **End session** in the box at the bottom right (which
+  also shows the time left), or double-click **Log out** on the desktop and
+  confirm, or send Ctrl+Alt+Del from noVNC's side menu. The job then shows
+  Finished.
 - **The session also ends** when the job's run time is up, or when you click
   **Terminate Job**.
 

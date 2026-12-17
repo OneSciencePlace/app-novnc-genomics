@@ -50,4 +50,5 @@ folder; if your course has material, it is there, with the course's own
 instructions.
 
 Closing the tab leaves the session running, which is intentional. To end it,
-double-click **Log out** on the desktop.
+choose **End session** in the box at the bottom right, which also shows the
+time left, or double-click **Log out** on the desktop.

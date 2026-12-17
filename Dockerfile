@@ -1,7 +1,7 @@
 # The shared session files (web/: the session contract, the token gate, the
 # supervisor) come from the kit image, app-kit, rather than a copy kept in
 # this repo: a fix to them reaches this image by bumping this line.
-FROM ghcr.io/onescienceplace/app-kit:1.5.1@sha256:c8f58fe41317384813900c408fbd618c2f531c4e1a983405a61f223a226a255a AS kit
+FROM ghcr.io/onescienceplace/app-kit:1.6.0@sha256:def7be825c351c0ab11883f92a7b88413494e200bb0fcc96b58dfcbfbf881ec8 AS kit
 
 # The Python packages of requirements.txt (Snakemake, Biopython, JupyterLab
 # and the notebook packages), in a venv. One of snakemake's

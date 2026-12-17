@@ -71,7 +71,9 @@ for Intel and AMD processors; under emulation it may fail to start.
 - **Closing the tab does not end the session.** Open the same link again and
   your windows are where you left them. This is on purpose: a dropped
   connection should not cost you your work.
-- **To end the session, log out:** double-click **Log out** and confirm.
+- **To end the session:** **End session** in the box at the bottom right of
+  the page (which also shows the time left), or double-click **Log out** and
+  confirm.
 - **Save your work in the working directory**, where the terminal opens. The
   home directory is private to the session and starts empty each time, unless
   the app is set up with a persistent home.

@@ -171,10 +171,13 @@ entries) is the fallback if PCManFM's desktop is not running: then a click on
 the background, left or right, opens it.
 
 **Logging out.** The Log out icon, the fallback menu's Log out and
-`end-session` (`config/desktop/end-session`, the template's) make fluxbox,
-the leader, quit, after a confirmation (zenity) when there is a display;
-`end-session --force` does not ask. fluxbox's pid is in
-`$OSP_APP_SOCK_DIR/leader.pid`.
+`end-session` (`config/desktop/end-session`, the template's) ask the
+supervisor to end the session, after a confirmation (zenity) when there is a
+display (`end-session --force` does not ask): SIGUSR1 to the pid in
+`$OSP_APP_SOCK_DIR/supervisor.pid`, a second after `end-session` exits, as the
+page's **End session** does. The session ends with status `0`. The box with
+End session and the time left is also on the JupyterLab and RStudio pages
+(`/jupyter/`, `/rstudio/`).
 
 **The session bus** runs on `dbus.sock` in the session directory. `DBUS_SESSION_BUS_ADDRESS` is exported even when the bus did not
 start, so no program starts one of its own. Programs the bus starts on demand
